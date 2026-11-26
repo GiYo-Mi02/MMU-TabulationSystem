@@ -1,246 +1,263 @@
-import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
-import { supabase } from '@/lib/supabase'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { Button } from '@/components/ui/Button'
-import { Users, Trophy, UserCheck, BarChart3, TrendingUp, Clock, Edit3 } from 'lucide-react'
+﻿import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { supabase } from "@/lib/supabase";
+import {
+  Users,
+  UserCheck,
+  TrendingUp,
+  Edit3,
+  ArrowUpRight,
+  Monitor,
+  CheckCircle,
+  ClipboardList,
+} from "lucide-react";
+import PageHeading from "@/components/ui/PageHeading";
+import DataState from "@/components/ui/DataState";
+import StatusBadge from "@/components/ui/StatusBadge";
+
+const actions = [
+  {
+    title: "Build the competition",
+    description: "Rounds, category weights, and scoring criteria.",
+    icon: Edit3,
+    path: "/admin/competition",
+  },
+  {
+    title: "Prepare your contestants",
+    description: "Manage the roster, details, and portraits.",
+    icon: Users,
+    path: "/admin/contestants",
+  },
+  {
+    title: "Set up the judging panel",
+    description: "Judge links and round/category assignments.",
+    icon: UserCheck,
+    path: "/admin/judges",
+  },
+  {
+    title: "Follow the live scores",
+    description: "Monitor submissions and current standings.",
+    icon: TrendingUp,
+    path: "/admin/leaderboard",
+  },
+];
 
 export default function AdminDashboard() {
-  const [stats, setStats] = useState({
-    judges: 0,
-    activeJudges: 0,
-    contestants: 0,
-    totalScores: 0,
-    completionRate: 0
-  })
-  const [recentActivity, setRecentActivity] = useState([])
-
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const refresh = useCallback(async () => {
+    try {
+      const results = await Promise.all([
+        supabase.from("judges").select("id, active"),
+        supabase.from("contestants").select("id"),
+        supabase
+          .from("contestant_scores")
+          .select("id", { count: "exact", head: true }),
+        supabase
+          .from("contestant_scores")
+          .select(
+            "*, judges:judge_id(name), contestants:contestant_id(name, number), criteria:criterion_id(name)",
+          )
+          .order("created_at", { ascending: false })
+          .limit(10),
+        supabase.from("settings").select("key,value"),
+        supabase
+          .from("assistance_requests")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "pending"),
+      ]);
+      const failure = results.find((result) => result.error);
+      if (failure) throw failure.error;
+      const [judges, contestants, scores, activity, settings, assistance] =
+        results;
+      const config = Object.fromEntries(
+        settings.data.map((item) => [item.key, item.value]),
+      );
+      setData({
+        judges: judges.data,
+        contestants: contestants.data.length,
+        scoreCount: scores.count || 0,
+        activity: activity.data,
+        config,
+        pending: assistance.count || 0,
+      });
+      setError(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, []);
   useEffect(() => {
-    fetchStats()
-    
-    // Subscribe to realtime updates
-    const subscription = supabase
-      .channel('dashboard-updates')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'scores' }, () => {
-        fetchStats()
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'judges' }, () => {
-        fetchStats()
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'contestants' }, () => {
-        fetchStats()
-      })
-      .subscribe()
+    refresh();
+    const channel = supabase
+      .channel("dashboard-updates")
+      .on("postgres_changes", { event: "*", schema: "public" }, refresh)
+      .subscribe();
+    return () => supabase.removeChannel(channel);
+  }, [refresh]);
 
-    return () => subscription.unsubscribe()
-  }, [])
-
-  const fetchStats = async () => {
-    const [judgesRes, contestantsRes, scoresRes] = await Promise.all([
-      supabase.from('judges').select('*'),
-      supabase.from('contestants').select('*'),
-      supabase.from('scores').select('*, judges(name), contestants(name, number)').order('created_at', { ascending: false }).limit(5)
-    ])
-
-    const judges = judgesRes.data || []
-    const contestants = contestantsRes.data || []
-    const scores = scoresRes.data || []
-    
-    const activeJudges = judges.filter(j => j.active).length
-    const totalPossibleScores = activeJudges * contestants.length
-    const completionRate = totalPossibleScores > 0 
-      ? Math.round((scores.length / totalPossibleScores) * 100)
-      : 0
-
-    setStats({
-      judges: judges.length,
-      activeJudges,
-      contestants: contestants.length,
-      totalScores: scores.length,
-      completionRate
-    })
-
-    setRecentActivity(scoresRes.data || [])
-  }
-
-  const quickActions = [
+  const stats = [
     {
-      title: 'Competition Editor',
-      description: 'Customize categories and criteria',
-      icon: Edit3,
-      path: '/admin/competition',
-      color: 'from-indigo-500 to-purple-500',
-    },
-    {
-      title: 'Manage Contestants',
-      description: 'Add, edit, or remove contestants',
+      label: "Contestants",
+      value: data?.contestants,
+      detail: "Registered for the competition",
       icon: Users,
-      path: '/admin/contestants',
-      color: 'from-purple-500 to-pink-500',
     },
     {
-      title: 'Manage Judges',
-      description: 'Add judges and manage their access',
+      label: "Active judges",
+      value: data?.judges.filter((judge) => judge.active).length,
+      detail: `${data?.judges.length || 0} judges in the panel`,
       icon: UserCheck,
-      path: '/admin/judges',
-      color: 'from-blue-500 to-cyan-500',
     },
     {
-      title: 'Live Scoreboard',
-      description: 'Real-time scores and rankings',
-      icon: TrendingUp,
-      path: '/admin/leaderboard',
-      color: 'from-green-500 to-emerald-500',
+      label: "Scores recorded",
+      value: data?.scoreCount,
+      detail: "Individual criterion scores",
+      icon: ClipboardList,
     },
     {
-      title: 'Public Display',
-      description: 'Project leaderboard for audience',
-      icon: Trophy,
-      path: '/leaderboard',
-      color: 'from-yellow-500 to-orange-500',
-      external: true
+      label: "Assistance requests",
+      value: data?.pending,
+      detail: "Awaiting an admin response",
+      icon: CheckCircle,
     },
-  ]
-
+  ];
+  const seen = new Set();
+  const activity = (data?.activity || [])
+    .filter((score) => {
+      const key = `${score.judge_id}-${score.contestant_id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 5);
   return (
-    <div className="space-y-6">
-      {/* Welcome Section */}
-      <div>
-        <h2 className="text-2xl font-bold text-foreground mb-2">Welcome Back!</h2>
-        <p className="text-muted-foreground">Here's what's happening with your tabulation system</p>
-      </div>
-
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="bg-card border-border">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Active Judges</p>
-                <p className="text-3xl font-bold text-primary mt-1">{stats.activeJudges}</p>
-                <p className="text-xs text-muted-foreground mt-1">of {stats.judges} total</p>
-              </div>
-              <div className="p-3 bg-primary/10 rounded-lg">
-                <UserCheck className="text-primary" size={24} />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Contestants</p>
-                <p className="text-3xl font-bold text-primary mt-1">{stats.contestants}</p>
-                <p className="text-xs text-muted-foreground mt-1">registered</p>
-              </div>
-              <div className="p-3 bg-primary/10 rounded-lg">
-                <Users className="text-primary" size={24} />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Scores Submitted</p>
-                <p className="text-3xl font-bold text-primary mt-1">{stats.totalScores}</p>
-                <p className="text-xs text-muted-foreground mt-1">total submissions</p>
-              </div>
-              <div className="p-3 bg-primary/10 rounded-lg">
-                <TrendingUp className="text-primary" size={24} />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-card border-border">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Completion</p>
-                <p className="text-3xl font-bold text-primary mt-1">{stats.completionRate}%</p>
-                <p className="text-xs text-muted-foreground mt-1">of expected scores</p>
-              </div>
-              <div className="p-3 bg-primary/10 rounded-lg">
-                <BarChart3 className="text-primary" size={24} />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Quick Actions */}
-      <div>
-        <h3 className="text-lg font-bold text-foreground mb-4">Quick Actions</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {quickActions.map((action) => {
-            const Icon = action.icon
-            const Component = action.external ? 'a' : Link
-            const props = action.external 
-              ? { href: action.path, target: '_blank', rel: 'noopener noreferrer' }
-              : { to: action.path }
-
-            return (
-              <Component key={action.path} {...props}>
-                <Card className="bg-card border-border hover:border-primary/50 hover:shadow-lg hover:shadow-primary/10 transition-all duration-200 hover:-translate-y-1 cursor-pointer group">
-                  <CardContent className="p-6">
-                    <div className="flex items-start gap-4">
-                      <div className={`p-3 rounded-lg bg-gradient-to-br ${action.color} group-hover:scale-110 transition-transform shadow-lg`}>
-                        <Icon className="text-white" size={24} />
-                      </div>
-                      <div className="flex-1">
-                        <h4 className="font-bold text-foreground mb-1">{action.title}</h4>
-                        <p className="text-sm text-muted-foreground">{action.description}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </Component>
-            )
-          })}
+    <div>
+      <PageHeading
+        title="The stage is yours."
+        description="Your competition, your panel, and every score — together in one workspace."
+      >
+        <Link
+          to="/leaderboard"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="ui-button inline-flex items-center gap-2 border border-border bg-card px-4 py-3 rounded-md text-sm"
+        >
+          <Monitor size={16} />
+          Audience display
+          <ArrowUpRight size={14} />
+        </Link>
+      </PageHeading>
+      {error && (
+        <div className="inline-alert" role="alert">
+          The workspace could not refresh.{" "}
+          {data && "Showing the last loaded data."}
+          <button onClick={refresh} className="underline ml-auto">
+            Retry
+          </button>
         </div>
-      </div>
-
-      {/* Recent Activity */}
-      <Card className="bg-card border-border">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-foreground">
-            <Clock size={20} className="text-primary" />
-            Recent Activity
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {recentActivity.length === 0 ? (
-            <p className="text-center text-muted-foreground py-8">No recent activity</p>
-          ) : (
-            <div className="space-y-3">
-              {recentActivity.map((score, index) => (
-                <div key={score.id} className="flex items-center gap-3 p-3 bg-secondary rounded-lg border border-border">
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-yellow-500 to-yellow-600 flex items-center justify-center text-black font-bold text-xs flex-shrink-0 shadow-lg shadow-yellow-500/20">
-                    {score.contestants?.number || '?'}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">
-                      <span className="font-bold text-primary">{score.judges?.name || 'Judge'}</span> scored{' '}
-                      <span className="font-bold">{score.contestants?.name || 'Contestant'}</span>
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Total: <span className="font-bold text-primary">{score.total}</span>
-                    </p>
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {new Date(score.created_at).toLocaleTimeString()}
-                  </div>
+      )}
+      {!data && <DataState loading={!error} error={error} onRetry={refresh} />}
+      {data && (
+        <>
+          <div className="metric-grid" data-reveal>
+            {stats.map(({ label, value, detail, icon: Icon }) => (
+              <div className="metric" key={label}>
+                <div className="metric-label">
+                  {label}
+                  <Icon size={17} />
                 </div>
-              ))}
+                <div className="metric-value">{value.toLocaleString()}</div>
+                <p className="metric-detail">{detail}</p>
+              </div>
+            ))}
+          </div>
+          <div className="dashboard-grid">
+            <section data-reveal>
+              <h2 className="section-title">
+                A well-prepared event starts here
+              </h2>
+              <p className="section-description">
+                Move from setup to the final standings.
+              </p>
+              <div className="workflow-list">
+                {actions.map(({ title, description, icon: Icon, path }) => (
+                  <Link className="workflow-link" key={path} to={path}>
+                    <span className="workflow-icon">
+                      <Icon size={20} />
+                    </span>
+                    <div>
+                      <strong>{title}</strong>
+                      <p>{description}</p>
+                    </div>
+                    <ArrowUpRight size={18} />
+                  </Link>
+                ))}
+              </div>
+            </section>
+            <section data-reveal>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="section-title">Latest submissions</h2>
+                <StatusBadge
+                  tone={data.config.is_locked === "true" ? "danger" : "success"}
+                >
+                  {data.config.is_locked === "true"
+                    ? "Scoring locked"
+                    : "Scoring open"}
+                </StatusBadge>
+              </div>
+              <p className="section-description">
+                {data.config.round_name || "Current competition"}
+              </p>
+              {activity.length === 0 ? (
+                <DataState
+                  title="Ready for the first score"
+                  description="Submissions will appear here as your judges begin scoring."
+                />
+              ) : (
+                <div className="activity-list">
+                  {activity.map((score) => (
+                    <div className="activity-item" key={score.id}>
+                      <span className="activity-number">
+                        {score.contestants?.number || "—"}
+                      </span>
+                      <div>
+                        <strong>{score.judges?.name || "Judge"}</strong> scored{" "}
+                        {score.contestants?.name || "a contestant"}
+                        <p>
+                          {score.criteria?.name || "Criterion"} · {score.score}{" "}
+                          points
+                        </p>
+                      </div>
+                      <time dateTime={score.created_at}>
+                        {new Date(score.created_at).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </time>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+          <div className="event-note" data-reveal>
+            <div>
+              <h2>Make every mark count.</h2>
+              <p>
+                Review submissions before locking the round and exporting
+                results.
+              </p>
             </div>
-          )}
-        </CardContent>
-      </Card>
+            <Link
+              to="/admin/results"
+              className="ml-auto flex items-center gap-2 text-sm font-medium"
+            >
+              Review results
+              <ArrowUpRight size={18} />
+            </Link>
+          </div>
+        </>
+      )}
     </div>
-  )
+  );
 }

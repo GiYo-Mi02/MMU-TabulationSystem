@@ -13,5 +13,26 @@ export default defineConfig({
   server: {
     host: true, // Allow LAN access
     port: 3000,
+    proxy: {
+      "/api": "http://127.0.0.1:3001",
+      "/uploads": "http://127.0.0.1:3001",
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("@supabase")) return "database-client";
+          if (id.includes("gsap")) return "motion";
+          if (
+            /node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(
+              id,
+            )
+          )
+            return "react-vendor";
+        },
+      },
+    },
   },
 });

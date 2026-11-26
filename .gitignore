@@ -8,6 +8,7 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+.cache
 dist
 dist-ssr
 *.local
@@ -26,3 +27,8 @@ dist-ssr
 # Environment variables
 .env
 .env.local
+.env.offline
+offline-bundle/
+*.pem
+*.key
+*.dump

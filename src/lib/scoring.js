@@ -39,8 +39,6 @@ const calculateContestantRoundScore = ({
   const encounteredJudgeIds = new Set();
   const perCategoryStats = [];
 
-  let criteriaCount = 0;
-
   categories.forEach((category) => {
     const criteria = category.criteria || [];
     const allowedJudgeIds = category.allowedJudgeIds || [];
@@ -51,8 +49,6 @@ const calculateContestantRoundScore = ({
     if (allowedJudgeSet) {
       allowedJudgeSet.forEach((id) => allowedJudgeUnion.add(id));
     }
-
-    criteriaCount += criteria.length;
 
     let categoryTotal = 0;
     let categoryScoresReceived = 0;
@@ -87,7 +83,7 @@ const calculateContestantRoundScore = ({
 
       const sum = entries.reduce(
         (acc, record) => acc + parseFloat(record.score || 0),
-        0
+        0,
       );
       const average = sum / entries.length;
 
@@ -127,8 +123,8 @@ const calculateContestantRoundScore = ({
     Number.isFinite(judgeCount) && judgeCount > 0
       ? Math.round(judgeCount)
       : fallbackJudgeCount > 0
-      ? fallbackJudgeCount
-      : null;
+        ? fallbackJudgeCount
+        : null;
 
   let totalWeightedScore = 0;
   let totalWeightedScoreRaw = 0;
@@ -184,7 +180,7 @@ const calculateContestantRoundScore = ({
         submissions: categoryScoresReceived,
         expectedSubmissions: expectedCategoryScores,
       });
-    }
+    },
   );
 
   const expectedScores = perCategoryStats.reduce((total, stats) => {
@@ -219,13 +215,13 @@ const buildGenderLimits = (roundConfig = {}) => {
 
   return {
     participation: make(
-      roundConfig.max_per_gender ?? roundConfig.participants_per_gender
+      roundConfig.max_per_gender ?? roundConfig.participants_per_gender,
     ),
     advancement: make(
-      roundConfig.advance_per_gender ?? roundConfig.advance_participants
+      roundConfig.advance_per_gender ?? roundConfig.advance_participants,
     ),
     highlight: make(
-      roundConfig.highlight_per_gender ?? roundConfig.highlight_participants
+      roundConfig.highlight_per_gender ?? roundConfig.highlight_participants,
     ),
   };
 };
@@ -304,7 +300,7 @@ const computeRoundRankings = ({
   // Re-rank within each gender group (so #1 male, #1 female, etc. have their own rank 1)
   Object.keys(byGender).forEach((gender) => {
     byGender[gender].sort(
-      (a, b) => b.totalWeightedScore - a.totalWeightedScore
+      (a, b) => b.totalWeightedScore - a.totalWeightedScore,
     );
     byGender[gender] = byGender[gender].map((entry, index) => ({
       ...entry,
@@ -337,17 +333,17 @@ export const computeCompetitionStandings = ({
       }
       return acc;
     },
-    {}
+    {},
   );
 
   const activeJudgeIds = new Set(
     (judges || [])
       .filter((judge) => judge == null || judge.active !== false)
-      .map((judge) => String(judge.id))
+      .map((judge) => String(judge.id)),
   );
 
   const normalizedAssignments = Object.entries(
-    roundJudgeAssignments || {}
+    roundJudgeAssignments || {},
   ).reduce((acc, [roundId, judgeIds]) => {
     const idsArray = Array.isArray(judgeIds)
       ? judgeIds.map((id) => String(id))
@@ -361,7 +357,7 @@ export const computeCompetitionStandings = ({
   }, {});
 
   const normalizedCategoryJudgeAssignments = Object.entries(
-    categoryJudgeAssignments || {}
+    categoryJudgeAssignments || {},
   ).reduce((acc, [categoryId, judgeIds]) => {
     const idsArray = Array.isArray(judgeIds)
       ? judgeIds.map((id) => String(id))
@@ -377,17 +373,17 @@ export const computeCompetitionStandings = ({
   const activeJudgeCount = activeJudgeIds.size || judges.length || 0;
   const maxAssignmentCount = Object.values(normalizedAssignments).reduce(
     (max, info) => (info.active.length > max ? info.active.length : max),
-    0
+    0,
   );
   const fallbackTargetCount = Object.values(normalizedTargets).reduce(
     (max, current) => (current > max ? current : max),
-    0
+    0,
   );
   const effectiveOverallJudgeCount =
     maxAssignmentCount || fallbackTargetCount || activeJudgeCount;
   const scoresIndex = buildScoresIndex(scores);
   const roundsSorted = [...rounds].sort(
-    (a, b) => (a.order_index || 0) - (b.order_index || 0)
+    (a, b) => (a.order_index || 0) - (b.order_index || 0),
   );
 
   const normalizedCategories = (categories || []).map((category) => {
@@ -457,7 +453,7 @@ export const computeCompetitionStandings = ({
   // Re-rank within each gender group for overall standings
   Object.keys(overallByGender).forEach((gender) => {
     overallByGender[gender].sort(
-      (a, b) => b.totalWeightedScore - a.totalWeightedScore
+      (a, b) => b.totalWeightedScore - a.totalWeightedScore,
     );
     overallByGender[gender] = overallByGender[gender].map((entry, index) => ({
       ...entry,
@@ -506,7 +502,7 @@ export const computeCompetitionStandings = ({
 
     const annotatedByGender = annotateGenderRanks(
       limitedByGender,
-      limits.highlight
+      limits.highlight,
     );
 
     roundsData.push({

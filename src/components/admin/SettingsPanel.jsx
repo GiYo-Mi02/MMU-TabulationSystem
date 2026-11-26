@@ -1,344 +1,310 @@
-import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { Button } from '@/components/ui/Button'
-import { Input } from '@/components/ui/Input'
-import { Label } from '@/components/ui/Label'
-import { toast } from 'sonner'
-import { Save, Lock, Unlock, FileText, Trash2, AlertTriangle, Eye, EyeOff } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Lock, Unlock, Eye, EyeOff, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { supabase, request } from "@/lib/supabase";
+import PageHeading from "@/components/ui/PageHeading";
+import StatusBadge from "@/components/ui/StatusBadge";
+import DataState from "@/components/ui/DataState";
+import Modal from "@/components/ui/Modal";
+import LiveIndicator from "@/components/ui/LiveIndicator";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import useConfirmation from "@/hooks/useConfirmation";
 
 export default function SettingsPanel() {
-  const [roundName, setRoundName] = useState('Main Round')
-  const [isLocked, setIsLocked] = useState(false)
-  const [scoresVisible, setScoresVisible] = useState(true)
-  const [loading, setLoading] = useState(false)
-
+  const [settings, setSettings] = useState(null);
+  const [roundName, setRoundName] = useState("");
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [resetMode, setResetMode] = useState(null);
+  const [confirmation, setConfirmation] = useState("");
+  const editingName = useRef(false);
+  const { confirmAction, confirmationDialog } = useConfirmation();
+  const refresh = useCallback(async () => {
+    const { data, error: failure } = await supabase
+      .from("settings")
+      .select("key,value");
+    if (failure) {
+      setError(failure.message);
+      return;
+    }
+    const next = Object.fromEntries(data.map((item) => [item.key, item.value]));
+    setSettings(next);
+    if (!editingName.current) setRoundName(next.round_name || "");
+    setError(null);
+  }, []);
   useEffect(() => {
-    fetchSettings()
-
-    // Subscribe to realtime updates for settings
-    const settingsChannel = supabase
-      .channel('settings-panel')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'settings' }, () => {
-        fetchSettings()
-      })
-      .subscribe()
-
-    return () => {
-      supabase.removeChannel(settingsChannel)
+    refresh();
+    const channel = supabase
+      .channel("settings-panel")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "settings" },
+        refresh,
+      )
+      .subscribe();
+    return () => supabase.removeChannel(channel);
+  }, [refresh]);
+  const save = async (key, value) => {
+    setBusy(true);
+    try {
+      const { error: failure } = await supabase
+        .from("settings")
+        .upsert({ key, value: String(value) }, { onConflict: "key" });
+      if (failure) throw failure;
+      if (key === "round_name") editingName.current = false;
+      toast.success("Event setting updated");
+      await refresh();
+    } catch (err) {
+      toast.error(err.message || "The setting could not be saved. Try again.");
+    } finally {
+      setBusy(false);
     }
-  }, [])
-
-  const fetchSettings = async () => {
-    const { data } = await supabase
-      .from('settings')
-      .select('*')
-
-    if (data) {
-      const locked = data.find(s => s.key === 'is_locked')
-      const round = data.find(s => s.key === 'round_name')
-      const visible = data.find(s => s.key === 'scores_visible')
-      
-      if (locked) setIsLocked(locked.value === 'true')
-      if (round) setRoundName(round.value || 'Main Round')
-      if (visible) setScoresVisible(visible.value === 'true')
+  };
+  const reset = async () => {
+    if (confirmation !== "RESET") return;
+    setBusy(true);
+    try {
+      await request("/admin/reset", {
+        method: "POST",
+        body: { mode: resetMode, confirmation },
+        signal: AbortSignal.timeout(120000),
+      });
+      toast.success(
+        resetMode === "all"
+          ? "Judges, contestants, and scores reset"
+          : "Scores reset",
+      );
+      setResetMode(null);
+      await refresh();
+    } catch {
+      toast.error(
+        "Reset did not finish. Review the remaining data before retrying.",
+      );
+    } finally {
+      setBusy(false);
     }
-  }
-
-  const handleSaveRoundName = async () => {
-    setLoading(true)
-
-    const { error } = await supabase
-      .from('settings')
-      .update({ value: roundName })
-      .eq('key', 'round_name')
-
-    setLoading(false)
-
-    if (error) {
-      toast.error('Failed to save round name')
-      return
-    }
-
-    toast.success('Round name updated successfully!')
-  }
-
-  const handleToggleLock = async () => {
-    const newValue = !isLocked
-
-    const { error } = await supabase
-      .from('settings')
-      .update({ value: newValue.toString() })
-      .eq('key', 'is_locked')
-
-    if (error) {
-      toast.error('Failed to update lock status')
-      return
-    }
-
-    setIsLocked(newValue)
-    toast.success(newValue ? 'Scoring locked!' : 'Scoring unlocked!')
-  }
-
-  const handleToggleScoresVisibility = async () => {
-    const newValue = !scoresVisible
-
-    const { error } = await supabase
-      .from('settings')
-      .update({ value: newValue.toString() })
-      .eq('key', 'scores_visible')
-
-    if (error) {
-      toast.error('Failed to update score visibility')
-      return
-    }
-
-    setScoresVisible(newValue)
-    toast.success(newValue ? 'Scores are now visible' : 'Scores are now hidden - Confidential mode ON')
-  }
-
-  const handleResetScores = async () => {
-    if (!confirm('Are you sure you want to delete ALL scores? This action cannot be undone!')) {
-      return
-    }
-
-    if (!confirm('This will permanently delete all submitted scores. Are you absolutely sure?')) {
-      return
-    }
-
-    const { error } = await supabase
-      .from('contestant_scores')
-      .delete()
-      .neq('id', '00000000-0000-0000-0000-000000000000') // Delete all
-
-    if (error) {
-      toast.error('Failed to reset scores')
-      return
-    }
-
-    toast.success('All scores have been reset')
-  }
-
-  const handleResetAll = async () => {
-    if (!confirm('⚠️ DANGER: This will delete ALL data (judges, contestants, and scores). Continue?')) {
-      return
-    }
-
-    if (!confirm('Type "DELETE ALL" to confirm this action (just click OK if you understand the risk)')) {
-      return
-    }
-
-    const { error: scoresError } = await supabase.from('contestant_scores').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-    const { error: judgesError } = await supabase.from('judges').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-    const { error: contestantsError } = await supabase.from('contestants').delete().neq('id', '00000000-0000-0000-0000-000000000000')
-
-    if (scoresError || judgesError || contestantsError) {
-      toast.error('Failed to reset all data')
-      return
-    }
-
-    toast.success('All data has been reset')
-  }
-
+  };
+  const locked = settings?.is_locked === "true";
+  const visible = settings?.scores_visible !== "false";
   return (
-    <div className="space-y-6">
-      {/* Round Settings */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileText size={20} />
-            Round Settings
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div>
-            <Label htmlFor="roundName">Round Name</Label>
-            <div className="flex gap-2 mt-2">
+    <div>
+      <PageHeading
+        title="Event settings"
+        description="Control scoring access, audience visibility, and competition data."
+      />
+      {error && (
+        <div className="inline-alert" role="alert">
+          Settings could not load.
+          <Button variant="outline" onClick={refresh}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {!settings ? (
+        <DataState loading={!error} error={error} onRetry={refresh} />
+      ) : (
+        <div className="space-y-5">
+          <section className="ui-card border bg-card p-6">
+            <h2 className="section-title">Round display name</h2>
+            <p className="section-description mb-5">
+              The label shown in the judge workspace.
+            </p>
+            <form
+              className="flex gap-3 flex-wrap"
+              onSubmit={(event) => {
+                event.preventDefault();
+                save("round_name", roundName.trim());
+              }}
+            >
+              <label className="sr-only" htmlFor="round-name">
+                Round display name
+              </label>
               <Input
-                id="roundName"
+                id="round-name"
+                className="max-w-md"
                 value={roundName}
-                onChange={(e) => setRoundName(e.target.value)}
-                placeholder="e.g., Preliminaries, Finals"
+                onChange={(event) => {
+                  editingName.current = true;
+                  setRoundName(event.target.value);
+                }}
               />
-              <Button onClick={handleSaveRoundName} disabled={loading}>
-                <Save className="mr-2" size={16} />
-                Save
+              <Button type="submit" disabled={!roundName.trim() || busy}>
+                Save name
+              </Button>
+            </form>
+          </section>
+          <section className="ui-card border bg-card p-6">
+            <div className="flex justify-between gap-5 flex-wrap">
+              <div>
+                <h2 className="section-title">Scoring access</h2>
+                <p className="section-description mb-4">
+                  Lock scoring after checking all expected submissions.
+                </p>
+                <StatusBadge tone={locked ? "danger" : "success"}>
+                  {locked ? "Scoring locked" : "Scoring open"}
+                </StatusBadge>
+              </div>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={async () => {
+                  if (
+                    await confirmAction({
+                      title: locked ? "Reopen scoring?" : "Lock scoring?",
+                      description: locked
+                        ? "Judges can submit and edit scores again."
+                        : "Judges will be unable to submit or edit scores.",
+                      label: locked ? "Reopen scoring" : "Lock scoring",
+                    })
+                  )
+                    save("is_locked", !locked);
+                }}
+              >
+                {locked ? <Unlock size={17} /> : <Lock size={17} />}
+                {locked ? "Reopen scoring" : "Lock scoring"}
               </Button>
             </div>
-            <p className="text-xs text-gray-500 mt-1">
-              This will be displayed on the public leaderboard
+          </section>
+          <section className="ui-card border bg-card p-6">
+            <div className="flex justify-between gap-5 flex-wrap">
+              <div>
+                <h2 className="section-title">Audience display</h2>
+                <p className="section-description mb-4">
+                  Hide results during breaks or while tabulation is in progress.
+                </p>
+                <StatusBadge tone={visible ? "success" : "neutral"}>
+                  {visible ? "Scores visible" : "Scores hidden"}
+                </StatusBadge>
+              </div>
+              <Button
+                disabled={busy}
+                variant="outline"
+                onClick={() => save("scores_visible", !visible)}
+              >
+                {visible ? <EyeOff size={17} /> : <Eye size={17} />}
+                {visible ? "Hide scores" : "Show scores"}
+              </Button>
+            </div>
+          </section>
+          <section className="ui-card border border-destructive/30 bg-card p-6">
+            <h2 className="section-title text-destructive">
+              Reset competition data
+            </h2>
+            <p className="section-description mb-5">
+              Permanent actions. Export your scores and roster before
+              continuing.
             </p>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Scoring Control */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            {isLocked ? <Lock size={20} /> : <Unlock size={20} />}
-            Scoring Control
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
-            <div>
-              <h4 className="font-medium text-gray-900">Scoring Status</h4>
-              <p className="text-sm text-gray-600 mt-1">
-                {isLocked 
-                  ? 'Judges cannot submit or modify scores' 
-                  : 'Judges can submit and modify scores'}
-              </p>
-            </div>
-            <Button
-              onClick={handleToggleLock}
-              variant={isLocked ? 'destructive' : 'default'}
-              size="lg"
-            >
-              {isLocked ? (
-                <>
-                  <Unlock className="mr-2" size={16} />
-                  Unlock
-                </>
-              ) : (
-                <>
-                  <Lock className="mr-2" size={16} />
-                  Lock
-                </>
-              )}
-            </Button>
-          </div>
-
-          {isLocked && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="text-red-600 flex-shrink-0 mt-0.5" size={18} />
+            <div className="flex flex-col gap-4">
+              <div className="flex justify-between gap-4 items-center flex-wrap border-t border-border pt-4">
                 <div>
-                  <h4 className="font-medium text-red-900">Scoring is Currently Locked</h4>
-                  <p className="text-sm text-red-700 mt-1">
-                    All judge scoring interfaces are disabled. Unlock to allow changes.
+                  <h3 className="font-semibold">Reset scores</h3>
+                  <p className="section-description">
+                    Delete recorded scores. Keep the judges and contestants.
                   </p>
                 </div>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setResetMode("scores");
+                    setConfirmation("");
+                  }}
+                >
+                  <Trash2 size={16} />
+                  Reset scores
+                </Button>
               </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Score Visibility Control */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            {scoresVisible ? <Eye size={20} /> : <EyeOff size={20} />}
-            Score Confidentiality
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
-            <div>
-              <h4 className="font-medium text-gray-900">Score Display Status</h4>
-              <p className="text-sm text-gray-600 mt-1">
-                {scoresVisible 
-                  ? 'Scores are visible on public leaderboards and displays' 
-                  : 'Scores are hidden - Confidential mode is ON'}
-              </p>
-            </div>
-            <Button
-              onClick={handleToggleScoresVisibility}
-              variant={scoresVisible ? 'default' : 'destructive'}
-              size="lg"
-            >
-              {scoresVisible ? (
-                <>
-                  <EyeOff className="mr-2" size={16} />
-                  Hide Scores
-                </>
-              ) : (
-                <>
-                  <Eye className="mr-2" size={16} />
-                  Show Scores
-                </>
-              )}
-            </Button>
-          </div>
-
-          {!scoresVisible && (
-            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-              <div className="flex items-start gap-2">
-                <EyeOff className="text-yellow-600 flex-shrink-0 mt-0.5" size={18} />
+              <div className="flex justify-between gap-4 items-center flex-wrap border-t border-border pt-4">
                 <div>
-                  <h4 className="font-medium text-yellow-900">Confidential Mode Active</h4>
-                  <p className="text-sm text-yellow-700 mt-1">
-                    All scores are hidden from public view. Use this during commercials, breaks, or sensitive segments. Judges and admin can still see scores.
+                  <h3 className="font-semibold">Reset roster and scores</h3>
+                  <p className="section-description">
+                    Delete judges, contestants, and their scores. Keep round and
+                    category definitions.
                   </p>
                 </div>
+                <Button
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={() => {
+                    setResetMode("all");
+                    setConfirmation("");
+                  }}
+                >
+                  Reset roster & scores
+                </Button>
               </div>
             </div>
-          )}
-        </CardContent>
-      </Card>
-      <Card className="border-red-200">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-red-600">
-            <AlertTriangle size={20} />
-            Danger Zone
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between p-4 border border-red-200 rounded-lg bg-red-50">
-            <div>
-              <h4 className="font-medium text-red-900">Reset All Scores</h4>
-              <p className="text-sm text-red-700 mt-1">
-                Delete all submitted scores. Judges and contestants will remain.
-              </p>
-            </div>
-            <Button onClick={handleResetScores} variant="destructive">
-              <Trash2 className="mr-2" size={16} />
-              Reset Scores
+          </section>
+          <div className="flex items-center justify-between text-sm text-muted-foreground py-3">
+            <span>Local PostgreSQL · No internet required</span>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const result = await request("/admin/backup", {
+                    method: "POST",
+                    signal: AbortSignal.timeout(120000),
+                  });
+                  toast.success(`Backup saved: ${result.path}`);
+                } catch (err) {
+                  toast.error(err.message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Back up event
+            </Button>
+            <LiveIndicator />
+          </div>
+        </div>
+      )}
+      <Modal
+        isOpen={Boolean(resetMode)}
+        onClose={() => !busy && setResetMode(null)}
+        title={
+          resetMode === "all"
+            ? "Reset roster and scores?"
+            : "Reset all recorded scores?"
+        }
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-3">
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => setResetMode(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={confirmation !== "RESET" || busy}
+              onClick={reset}
+            >
+              {busy ? "Resetting…" : "Permanently reset"}
             </Button>
           </div>
-
-          <div className="flex items-center justify-between p-4 border border-red-200 rounded-lg bg-red-50">
-            <div>
-              <h4 className="font-medium text-red-900">Reset Everything</h4>
-              <p className="text-sm text-red-700 mt-1">
-                Delete all data including judges, contestants, and scores.
-              </p>
-            </div>
-            <Button onClick={handleResetAll} variant="destructive">
-              <AlertTriangle className="mr-2" size={16} />
-              Reset All Data
-            </Button>
-          </div>
-
-          <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded p-3">
-            <strong>⚠️ Warning:</strong> These actions cannot be undone. Make sure to export your data before resetting.
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* System Info */}
-      <Card>
-        <CardHeader>
-          <CardTitle>System Information</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl className="space-y-2 text-sm">
-            <div className="flex justify-between">
-              <dt className="text-gray-600">Version:</dt>
-              <dd className="font-medium">1.0.0</dd>
-            </div>
-            <div className="flex justify-between">
-              <dt className="text-gray-600">Database:</dt>
-              <dd className="font-medium">Supabase (Connected)</dd>
-            </div>
-            <div className="flex justify-between">
-              <dt className="text-gray-600">Real-time:</dt>
-              <dd className="font-medium text-green-600">Active</dd>
-            </div>
-          </dl>
-        </CardContent>
-      </Card>
+        }
+      >
+        <p className="text-sm text-muted-foreground mb-5">
+          This cannot be undone. Ensure your exports are saved before
+          continuing.
+        </p>
+        <label className="text-sm block mb-2" htmlFor="reset-confirmation">
+          Type RESET to confirm
+        </label>
+        <Input
+          id="reset-confirmation"
+          value={confirmation}
+          onChange={(event) => setConfirmation(event.target.value)}
+          autoComplete="off"
+        />
+      </Modal>
+      {confirmationDialog}
     </div>
-  )
+  );
 }
